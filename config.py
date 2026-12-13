@@ -28,7 +28,7 @@ class VariablesConfig:
     experimental_data_dir: Path = Path("Audrey_exp_data")
     reference_length: float = 86e-3  # [mm] for pixel to mm conversion
     increasing_b_mm: tuple[float, ...] = (8.3, 8.7, 9.3)  # b parameters for each truss increasing
-    increasing_theta0_rise_mm: tuple[float, ...] = (8.3, 10.7, 12.3)  # rest angle for each truss increasing 
+    increasing_theta0_rise_mm: tuple[float, ...] = (8.3, 10.7, 12.3)  # rest angle for each truss increasing
     increasing_theta0_span_mm: float = 40.0
 
     # contact
@@ -38,15 +38,17 @@ class VariablesConfig:
 
     # relevant for both
     k_truss: float = 1428.0  # stiffness of one Von Mises truss arm, [N/m] (=[kg/s^2]), 1st paper
-    # m1 = 70*10**(-3) # m_out [kg], 1st paper
+    m1 = 70*10**(-3) # m_out [kg], 1st paper
     # m1: float = 33.6e-3  # outer, 2nd paper beginning
-    m1: float = 30e-3  # outer, discerning mass Oct1
-    m2 = 30e-3 # uniform physical inner masses [kg], 1st paper
+    # m1: float = 30e-3  # outer, discerning mass Oct1
+    # m2 = 30e-3 # uniform physical inner masses [kg], 1st paper
+    m2 = 35e-3 # param study
     # m2: float = 3.8e-3  # inner, 2nd paper beginning
     increasing_m_range: tuple[float, float] = (3.8, 8.5)
     # k1 = 125 # [N/m]  # outer, 1st paper
     # k1: float = 2 * 1020.0  # outer, 2nd paper [N/m] (=[kg/s^2])
-    k1 = 500  # [N/m] discerning force Oct1
+    # k1 = 500  # [N/m] discerning force Oct1
+    k1 = 125 # [N/m]  # parameter study
     c1: float = 0.22  # damping of outer mass [kg/s], 1st paper
     c2: float = 0.1  # damping of inner mass [kg/s], 1st paper
     mu_k: float = 0.0675  # coefficient of kinetic friction
@@ -85,7 +87,8 @@ class SupervisorConfig:
     T: int = 64
     alpha: float = 2.0
     # algorithm: str = "short"  # Options: "short" or "long" (resetting), or "random" for random attempt
-    algorithm: str = "random"  # Options: "short" or "long" (resetting), or "random" for random attempt
+    algorithm: str = "long"  # Options: "short" or "long" (resetting), or "random" for random attempt
+    # algorithm: str = "random"  # Options: "short" or "long" (resetting), or "random" for random attempt
     if algorithm == "random":
         rand_key_dataset = 33
     loss_type: str = "state"
