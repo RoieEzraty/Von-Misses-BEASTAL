@@ -23,9 +23,29 @@ def read_M_and_t(M_file, t_file):
     return M_mat, t_mat
 
 
+def import_phase_diagrams(csv_path: str | Path) -> tuple[dict[str, np.ndarray], np.ndarray, np.ndarray]:
+    """Input: exact CSV path. Outputs: {binary initial state: (n_a, n_f) final-state grid}, As [m], fs [Hz]."""
+    rows = np.loadtxt(csv_path, delimiter=",", skiprows=1, dtype=str, ndmin=2)
+    As, fs = np.unique(rows[:, 1].astype(float)), np.unique(rows[:, 2].astype(float))
+    phase_diagrams = {str(state): np.empty((As.size, fs.size), dtype=int) for state in np.unique(rows[:, 0])}
+    for state, amplitude, frequency, final_state in rows:
+        phase_diagrams[state][np.searchsorted(As, float(amplitude)), np.searchsorted(fs, float(frequency))] = int(final_state)
+    return phase_diagrams, As, fs
+
+
 # -----------------
 # EXPORT
 # ----------------
+def export_phase_diagrams(phase_diagrams: dict[str, np.ndarray], As: np.ndarray, fs: np.ndarray, csv_path: str | Path) -> Path:
+    """Inputs: state grids (n_a, n_f), As [m], fs [Hz], exact CSV path. Output: new CSV path; existing files are preserved."""
+    csv_path = Path(csv_path)
+    csv_path.parent.mkdir(parents=True, exist_ok=True)
+    rows = [(state, amplitude, frequency, grid[i, j]) for state, grid in phase_diagrams.items() for i, amplitude in enumerate(As) for j, frequency in enumerate(fs)]
+    with csv_path.open("x", encoding="utf-8", newline="") as csv_file:
+        np.savetxt(csv_file, np.asarray(rows, dtype=object), delimiter=",", fmt=("%s", "%.18e", "%.18e", "%d"), header="initial_state,amplitude_m,frequency_hz,final_state", comments="")
+    return csv_path
+
+
 def export_importants_single_run(u_dyn: ArrayLike, delta_dyn: ArrayLike, F_dyn: ArrayLike, timepoints: ArrayLike, impulse_dyn: ArrayLike,
                                  initial_state: str, final_state: str, output_dir: str | Path = "single_run_exports") -> Path:
     """Export the main time-dependent quantities from one impulse simulation to CSV."""

@@ -61,7 +61,7 @@ class SupervisorConfig:
 
     initial_states: tuple[str, ...] = ("000", "001", "010", "011", "100", "101", "110", "111")
     # initial_states: tuple[str, ...] = ("0000", "0001")
-    desired_state: str = "100"
+    desired_state: str = "110"
     # desired_state: str = "1011"
     impulse_type: str = "single_sine_cycle"  # Options: 'single_sine_cycle' or 'gaussian'
     # amplitude = 22*10**(-3) # Peak amplitude [m], 1st paper to buckle
@@ -77,6 +77,9 @@ class SupervisorConfig:
     # f_cutoff: int = 100  # [Hz]
     # duration: float = n_timepoints / (4*f_cutoff)
     duration = 0.75
+    import_phase_diagrams: bool = True  # if False, will calculate phase diagrams from scratch
+    phase_diagram_dir: Path = Path("../data/Dec14")
+    phase_diagram_filename: str = "phase_diagrams.csv"  # exact file to import or create
 
     # for ODE solution, not in use, should I omit those?
     rtol: float = 1e-8
@@ -94,6 +97,19 @@ class SupervisorConfig:
     loss_type: str = "state"
     lo_A: float = 10.0e-3  # [mm]
     hi_A: float = 40.0e-3  # [mm]
+
+    # amplitude-frequency study and optimal control (all binary initial states)
+    study_impulse_type: str = "single_sine_cycle"
+    n_A: int = 34  # total number of negative and positive amplitude values
+    A_min: float = 11.0e-3  # minimum absolute amplitude [m]
+    A_max: float = 40.0e-3  # maximum absolute amplitude [m]
+    n_f: int = 34  # number of frequency values to sample
+    f_min: float = 20.0  # [Hz]
+    f_max: float = 40.0  # [Hz]
+    sigma_A: float = 8.0e-3  # amplitude uncertainty [m]
+    sigma_f: float = 8.0  # frequency uncertainty [Hz]
+    policy_mu0: tuple[int, int] = (7, 8)  # initial (frequency index, amplitude index)
+    policy_iters: int = 100  # maximum policy-iteration steps
 
 
 @dataclass(frozen=True)

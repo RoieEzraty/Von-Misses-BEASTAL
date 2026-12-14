@@ -5,7 +5,7 @@ from pathlib import Path
 import jax.numpy as jnp
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.colors import BoundaryNorm, LinearSegmentedColormap, ListedColormap
+from matplotlib.colors import BoundaryNorm, LinearSegmentedColormap, ListedColormap, Normalize
 from matplotlib.ticker import MaxNLocator
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 
@@ -21,32 +21,36 @@ colors_lst, red, custom_cmap, shim = colors.color_scheme(scheme="mine", add_shim
 # Importants
 # -------------------------------------------------
 def plot_training(update_A_in_t: np.ndarray, state_in_t: np.ndarray, loss_in_t: np.ndarray, *,
-                  sup_title: str | None = None, figsize: tuple[float, float] = (8, 7)) -> tuple[plt.Figure, np.ndarray]:
-    """Plot pulse amplitude, binary system state, and absolute loss over training steps.
-
-    ``state_in_t`` must have shape ``(T, n_physical_units)``. The pulse
-    amplitudes are supplied in metres and displayed in millimetres. Return the
-    figure and the three axes, ordered from top to bottom.
+                  f_in_t: np.ndarray | None = None, sup_title: str | None = None, figsize: tuple[float, float] = (8, 7)) -> tuple[plt.Figure, np.ndarray]:
+    """Inputs: amplitudes (T,) [m], binary states (T, n_physical_units), losses (T,), and optional f_in_t (T,) [Hz].
+    Outputs: figure and axes ordered amplitude [mm], optional frequency [Hz], state, loss.
     """
     amplitudes = np.asarray(update_A_in_t).reshape(-1)
     states = np.asarray(state_in_t)
     losses = np.asarray(loss_in_t).reshape(-1)
+    frequencies = None if f_in_t is None else np.asarray(f_in_t).reshape(-1)
     if states.ndim != 2:
         raise ValueError("state_in_t must be a 2D array with shape (T, n_physical_units).")
     if not (amplitudes.size == states.shape[0] == losses.size):
         raise ValueError("update_A_in_t, state_in_t, and loss_in_t must contain the same number of training steps.")
     if amplitudes.size == 0 or states.shape[1] == 0:
         raise ValueError("Training histories must contain at least one step and one physical unit.")
+    if frequencies is not None and frequencies.size != amplitudes.size:
+        raise ValueError("f_in_t must contain the same number of training steps as update_A_in_t.")
 
     training_steps = np.arange(amplitudes.size)
     step_edges = np.arange(amplitudes.size + 1) - 0.5
     unit_edges = np.arange(states.shape[1] + 1) - 0.5
     state_cmap = ListedColormap([colors_lst[1], colors_lst[2]], name="binary_state")
     state_norm = BoundaryNorm([-0.5, 0.5, 1.5], state_cmap.N)
-    fig, axes = plt.subplots(3, 1, figsize=figsize, sharex=True, height_ratios=(1, 1.4, 1))
-    amplitude_ax, state_ax, loss_ax = axes
+    height_ratios = (1, 1, 1.4, 1) if frequencies is not None else (1, 1.4, 1)
+    fig, axes = plt.subplots(len(height_ratios), 1, figsize=figsize, sharex=True, height_ratios=height_ratios)
+    amplitude_ax, state_ax, loss_ax = axes[0], axes[-2], axes[-1]
 
     amplitude_ax.plot(training_steps, amplitudes * 1e3, color=colors_lst[0], marker="o", markersize=3)
+    if frequencies is not None:
+        axes[1].plot(training_steps, frequencies, color=colors_lst[1], marker="o", markersize=3)
+        axes[1].set(ylabel="Pulse frequency (Hz)", title="Training Pulse Frequency")
     state_map = state_ax.pcolormesh(step_edges, unit_edges, states.T, cmap=state_cmap, norm=state_norm, shading="flat")
     loss_ax.plot(training_steps, np.abs(losses), color=red, marker="o", markersize=3)
     fig.colorbar(state_map, ax=state_ax, ticks=(0, 1), pad=0.01, label="State")
@@ -384,33 +388,51 @@ def plot_parameter_force_comparison(F_dyn_by_state: dict[str, np.ndarray], timep
     return fig, axes
 
 
-def plot_amplitude_frequency_study(state_number_grids_by_state: dict[str, np.ndarray], all_state_labels: tuple[str, ...],
-                                   initial_states: tuple[str, ...], amplitudes_mm: np.ndarray, frequencies_hz: np.ndarray,
-                                   *, figsize: tuple[float, float] | None = None) -> tuple[plt.Figure, np.ndarray]:
-    """Plot final-state amplitude-frequency maps with shared axes and state colors."""
-    if not initial_states:
-        raise ValueError("initial_states must contain at least one state.")
-    missing_states = [state for state in initial_states if state not in state_number_grids_by_state]
-    if missing_states:
-        raise ValueError(f"Missing amplitude-frequency grids for: {', '.join(missing_states)}")
-    amplitudes_mm, frequencies_hz = np.asarray(amplitudes_mm), np.asarray(frequencies_hz)
-    expected_shape = (len(amplitudes_mm), len(frequencies_hz))
-    if any(np.asarray(state_number_grids_by_state[state]).shape != expected_shape for state in initial_states):
-        raise ValueError(f"Every state grid must have shape {expected_shape}.")
+def plot_phase_diagram(phase_diagrams: dict[str, np.ndarray] | np.ndarray, amplitudes_mm: np.ndarray, frequencies_hz: np.ndarray,
+                       state_labels: tuple[str, ...] | list[str] | None = None, *, init_state: int | None = None, final_state: int | None = None,
+                       figsize: tuple[float, float] | None = None) -> tuple[plt.Figure, np.ndarray]:
+    """Plot (amplitude, frequency) maps from a dict, a 2D array, or a 3D stack.
+
+    Labels default to numeric states for CFG.Variabs.n_units physical units.
+    Pass custom state_labels in state-number order. With both state indices, maps
+    contain probabilities on [0, 1]; otherwise they contain final-state numbers.
+    Dict keys label panels. Return the figure and a 2D array of subplot axes.
+    """
+    if isinstance(phase_diagrams, dict):
+        titles, diagrams = list(phase_diagrams), list(phase_diagrams.values())
+    else:
+        diagrams = np.asarray(phase_diagrams)
+        diagrams = diagrams[None, ...] if diagrams.ndim == 2 else diagrams
+        titles = [""] * len(diagrams)
+    if state_labels is None:
+        state_labels = [str(state) for state in range(2 ** CFG.Variabs.n_units)]
+    n_states = len(state_labels)
     _, _, study_cmap = colors.color_scheme()
-    state_cmap = ListedColormap(study_cmap(np.linspace(0, 1, len(all_state_labels))))
-    state_norm = BoundaryNorm(np.arange(-0.5, len(all_state_labels) + 0.5), state_cmap.N)
+    probability = init_state is not None and final_state is not None
+    if probability:
+        cmap = LinearSegmentedColormap.from_list('transition', [study_cmap(init_state / (n_states - 1)), study_cmap(final_state / (n_states - 1))])
+        norm = Normalize(0, 1)
+    else:
+        cmap = ListedColormap(study_cmap(np.linspace(0, 1, n_states)))
+        norm = BoundaryNorm(np.arange(-0.5, n_states + 0.5), cmap.N)
     A_edges_mm, f_edges_hz = colors.parameters_cell_edges(amplitudes_mm), colors.parameters_cell_edges(frequencies_hz)
+    ncols = min(3, len(diagrams))
+    nrows = (len(diagrams) + ncols - 1) // ncols
     if figsize is None:
-        figsize = (5 * len(initial_states), 4)
-    fig, axes = plt.subplots(1, len(initial_states), figsize=figsize, sharex=True, sharey=True, squeeze=False, layout="constrained")
-    for ax, initial_state in zip(axes.flat, initial_states):
-        state_map = ax.pcolormesh(f_edges_hz, A_edges_mm, state_number_grids_by_state[initial_state], cmap=state_cmap, norm=state_norm, shading="flat")
-        ax.set(xlabel="Frequency (Hz)", ylabel="Amplitude (mm)", title=f"Initial {initial_state}", xticks=np.linspace(frequencies_hz[0], frequencies_hz[-1], 5), yticks=np.linspace(amplitudes_mm[0], amplitudes_mm[-1], 5), ylim=(A_edges_mm[0], A_edges_mm[-1]))
+        figsize = (4.2 * ncols, 4 * nrows)
+    fig, axes = plt.subplots(nrows, ncols, figsize=figsize, sharex=True, sharey=True, squeeze=False, layout="constrained")
+    for ax, title, diagram in zip(axes.flat, titles, diagrams):
+        phase_map = ax.pcolormesh(f_edges_hz, A_edges_mm, diagram, cmap=cmap, norm=norm, shading="flat")
+        ax.set(xlabel="Frequency (Hz)", ylabel="Amplitude (mm)", title=str(title))
+        ax.xaxis.set_major_locator(MaxNLocator(nbins=5))
+        ax.yaxis.set_major_locator(MaxNLocator(nbins=5))
         ax.tick_params(labelbottom=True, labelleft=True)
         ax.grid(False)
-    state_colorbar = fig.colorbar(state_map, ax=list(axes.flat), ticks=range(len(all_state_labels)), label="Final state", pad=0.02)
-    state_colorbar.ax.set_yticklabels(all_state_labels)
+    for ax in axes.flat[len(diagrams):]:
+        ax.set_visible(False)
+    colorbar = fig.colorbar(phase_map, ax=list(axes.flat[:len(diagrams)]), label="Transition probability" if probability else "Final state", pad=0.02)
+    if not probability:
+        colorbar.set_ticks(range(n_states), labels=state_labels)
     return fig, axes
 
 

@@ -87,6 +87,7 @@ class VariablesClass:
 
         # read for CFG
         self.n_physical_units = cfg.Variabs.n_units  # what we actually call number of trusses
+        self.n_states = 2 ** self.n_physical_units  # number of states in the phase diagram
         self.n_units = cfg.Variabs.n_units + 2  # we simulate two extra units - boundaries
         self.n_dofs = 2 * self.n_units  # outer- and inner-mass coordinates; position and velocity are separate state rows
         self.driven_node = cfg.Variabs.driven_node

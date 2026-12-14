@@ -16,7 +16,7 @@ from config import ExperimentConfig
 
 from typing import TYPE_CHECKING, Callable, Union, Optional
 
-import helpers_builders
+import helpers_builders, control
 
 if TYPE_CHECKING:
     from StateClass import StateClass
@@ -44,6 +44,8 @@ class SupervisorClass:
         self.rtol = cfg.Sprvsr.rtol
         self.atol = cfg.Sprvsr.atol
         self.mxstep = cfg.Sprvsr.mxstep
+        self.import_phase_diagrams = cfg.Sprvsr.import_phase_diagrams
+        self.phase_diagram_dir = cfg.Sprvsr.phase_diagram_dir
 
         self.T: int = cfg.Sprvsr.T  # training steps
         self.alpha: float = cfg.Sprvsr.alpha
@@ -63,6 +65,13 @@ class SupervisorClass:
             self.calc_update_vals_fn = self.random
             rng = np.random.default_rng(self.cfg.rand_key_dataset)
             self.random_dataset_series = rng.uniform(-1, 1, size=(self.T,))
+        self.n_a, self.n_f = self.cfg.n_A, self.cfg.n_f
+        self.As = np.concatenate((np.linspace(-self.cfg.A_max, -self.cfg.A_min, self.n_a//2), np.linspace(self.cfg.A_min, self.cfg.A_max, self.n_a - self.n_a//2)))
+        self.fs = np.linspace(self.cfg.f_min, self.cfg.f_max, self.n_f)
+        self.study_states = tuple(format(number, f'0{cfg.Variabs.n_units}b') for number in range(2 ** cfg.Variabs.n_units))
+        self.n_state = len(self.study_states)
+        self.A_in_t = np.zeros(self.T)
+        self.f_in_t = np.zeros(self.T)
         
         self.dLoss_do_in_t: NDArray[np.float32] = zeros((self.T, cfg.Variabs.n_units), dtype=np.float32)  # (T,B)
         self.loss_in_t: NDArray[np.float32] = zeros((self.T,), dtype=np.float32)  # (T,)
@@ -204,6 +213,66 @@ class SupervisorClass:
         update_A_nxt = np.sign(rnd_num) * ((hi-lo) * np.abs(rnd_num) + lo)
         reset_A_nxt = None
         return reset_A_nxt, update_A_nxt
+
+    def amplitude_study(self) -> dict[str, NDArray[np.int64]]:
+        """Inputs: self.As [m], self.fs [Hz], study_states, and configured dynamics.
+        Outputs: store and return {initial_state: (n_a, n_f) final-state grid}, using separate dynamics.
+        """
+        study_supervisor, study_state, study_eq = copy.copy(self), copy.copy(self.State), copy.copy(self.Eq)
+        study_supervisor.State, study_supervisor.Eq = study_state, study_eq
+        self.parameter_states_by_state, self.state_number_grids_by_state = {}, {}
+        for initial_state in self.study_states:
+            parameter_states = []
+            for amplitude in self.As:
+                for frequency in self.fs:
+                    study_state.set_state(study_eq.Variabs, initial_state)
+                    study_supervisor.program_impulse(impulse_type=self.cfg.study_impulse_type, amplitude=float(amplitude), frequency=float(frequency))
+                    study_eq.solve(study_state, study_supervisor)
+                    if not np.all(np.isfinite(study_state.delta)):
+                        raise RuntimeError(f'Nonfinite final displacement at A={amplitude:g} m, f={frequency:g} Hz.')
+                    parameter_states.append((float(amplitude), float(frequency), study_state.state.copy()))
+            self.parameter_states_by_state[initial_state] = parameter_states
+            self.state_number_grids_by_state[initial_state] = np.array([helpers_builders.state_to_number(row[2]) for row in parameter_states]).reshape(self.n_a, self.n_f)
+            print(f'Initial {initial_state}: completed {len(parameter_states)} amplitude simulations')
+        return self.state_number_grids_by_state
+
+    def calc_optimal_policy_given_P(self, P: NDArray[np.float64], desired_state: str | None = None) -> NDArray[np.float64]:
+        """Inputs: P shaped (n_state, n_state, n_f, n_a), binary desired_state (default: config), and policy settings.
+        Outputs: store optimal_mu indices (f, A); store and return (n_state, 2) optimal_policy rows (A [m], f [Hz]).
+        """
+        self.set_desired_state(desired_state)
+        desired_state = helpers_builders.state_to_number(self.desired_state)
+        mu = np.tile(self.cfg.policy_mu0, (self.n_state, 1))
+        self.c = control.calc_c(desired_state, self.n_state)
+        for _ in range(self.cfg.policy_iters):
+            self.P_mu = control.calc_P_mu(P, mu, desired_state)
+            self.x = control.calc_x(self.P_mu, self.c, desired_state)
+            self.H = np.moveaxis(P, 1, -1) @ self.x
+            min_indices = self.H.reshape(self.n_state, -1).argmin(axis=1)
+            mu_new = np.column_stack(np.unravel_index(min_indices, (self.n_f, self.n_a)))
+            # Keep current actions on ties and at the absorbing target.
+            ties = self.H[np.arange(self.n_state), mu[:, 0], mu[:, 1]] == self.H[np.arange(self.n_state), mu_new[:, 0], mu_new[:, 1]]
+            mu_new[ties] = mu[ties]
+            mu_new[desired_state] = mu[desired_state]
+            if np.array_equal(mu_new, mu):
+                break
+            mu = mu_new
+        else:
+            raise RuntimeError("Optimal policy did not converge within policy_iters.")
+        self.optimal_mu = mu
+        self.optimal_policy = np.column_stack((self.As[mu[:, 1]], self.fs[mu[:, 0]]))
+        return self.optimal_policy
+
+    def calc_A_f_given_state(self, t: int) -> None:
+        """Inputs: history index t, self.State.state bits, and self.optimal_policy.
+        Outputs: None; store amplitude [m], frequency [Hz], and their history entries at t.
+        """
+        state = helpers_builders.state_to_number(self.State.state)
+        self.amplitude = self.optimal_policy[state, 0]
+        self.frequency = self.optimal_policy[state, 1]
+
+        self.A_in_t[t] = self.amplitude
+        self.f_in_t[t] = self.frequency
 
     @staticmethod
     def _last_nonzero(dLoss: NDArray[np.number]) -> float:
